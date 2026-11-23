@@ -1,6 +1,6 @@
-// Shared Google OAuth helpers for Gmail (and any future Google APIs).
+// Shared Google OAuth helpers (Google Calendar, read-only).
 // Single-user mode: reads client id, secret, and refresh token from env vars.
-// Used by /api/google/* and /api/gmail/* serverless functions.
+// Used by /api/google/* and /api/calendar/google.
 //
 // Design notes:
 // - We never store the access token anywhere but process memory.
@@ -9,7 +9,6 @@
 // - No new dependencies: uses global fetch (Node 18+ / Vercel default).
 
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
-const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1';
 
 let cachedToken = null;
 let cachedExpiry = 0;
@@ -61,10 +60,9 @@ async function getAccessToken() {
   return cachedToken;
 }
 
-// Fetch wrapper for Gmail API. Path is relative (e.g. '/users/me/messages').
-async function gmailFetch(path, { method = 'GET', body } = {}) {
+// Authorized fetch against a full Google API URL.
+async function googleFetch(url, { method = 'GET', body } = {}) {
   const token = await getAccessToken();
-  const url = path.startsWith('http') ? path : `${GMAIL_API}${path}`;
   const res = await fetch(url, {
     method,
     headers: {
@@ -78,9 +76,8 @@ async function gmailFetch(path, { method = 'GET', body } = {}) {
   let data;
   try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
   if (!res.ok) {
-    const err = new Error(data.error?.message || `Gmail API ${res.status}`);
+    const err = new Error(data.error?.message || `Google API ${res.status}`);
     err.status = res.status;
-    err.gmail = data;
     throw err;
   }
   return data;
@@ -93,4 +90,4 @@ function redirectUriFor(req) {
   return `${protocol}://${host}/api/google/callback`;
 }
 
-module.exports = { getConfig, getAccessToken, gmailFetch, redirectUriFor };
+module.exports = { getConfig, getAccessToken, googleFetch, redirectUriFor };

@@ -1,85 +1,68 @@
+// GET /api/notion/sync?since=YYYY-MM-DD
+//
+// Returns every task the planner can show: open tasks (any status but Done)
+// plus tasks due on or after `since`, which keeps recently completed ones
+// visible in their day columns. The client sends today minus 30 days.
+//
+// Response: { tasks: [row], complete } where `complete` is false if the
+// page cap was hit. The client only removes tasks it no longer sees when the
+// list is complete.
+
 const crypto = require('crypto');
-const { getConfig, notionFetch, pageToTask, applyCors } = require('../_lib/notion');
+const { guard } = require('../_lib/auth');
+const { YMD_RE, getConfig, notionFetch, rowFromPage, sendError, httpError } = require('../_lib/notion');
+
+const MAX_PAGES = 10; // 100 rows per page, so a 1,000-task cap
 
 module.exports = async function handler(req, res) {
-  if (applyCors(req, res)) return;
-  if (req.method !== 'GET') {
-    res.status(405).json({ error: 'Method not allowed' });
-    return;
-  }
+  if (!guard(req, res, 'GET')) return;
 
   try {
-    const { token, databaseId } = getConfig();
+    const since = String((req.query && req.query.since) || '');
+    if (!YMD_RE.test(since)) throw httpError(400, 'since must be YYYY-MM-DD', 'bad_request');
 
-    // Pull non-archived pages, sorted by last edit so freshest changes come first.
+    const { token, databaseId } = getConfig();
     const tasks = [];
-    let cursor;
+    let cursor = null;
     let pages = 0;
-    const MAX_PAGES = 10; // 100 results/page → 1000 task safety cap
 
     do {
       const body = {
         page_size: 100,
-        sorts: [{ timestamp: 'last_edited_time', direction: 'descending' }],
+        filter: {
+          or: [
+            { property: 'Status', status: { does_not_equal: 'Done' } },
+            { property: 'Due Date', date: { on_or_after: since } },
+          ],
+        },
+        // Creation order is stable while paging; last-edited order is not.
+        sorts: [{ timestamp: 'created_time', direction: 'ascending' }],
       };
       if (cursor) body.start_cursor = cursor;
 
-      const data = await notionFetch(`/databases/${databaseId}/query`, {
-        token,
-        method: 'POST',
-        body,
-      });
-
+      const data = await notionFetch(`/databases/${databaseId}/query`, { token, method: 'POST', body });
       for (const page of data.results || []) {
-        if (page.archived) continue;
-        // Narrow shape. dueDate, project and url are still dropped — nothing
-        // reads them. status and categories ARE read: taskToProperties needs
-        // them to avoid clobbering a non-Done Status or dropping the extra
-        // multi-select options Notion holds. lastEditedTime feeds the ETag.
-        const t = pageToTask(page);
-        tasks.push({
-          id: t.id,
-          title: t.title,
-          completed: t.completed,
-          category: t.category,
-          categories: t.categories,
-          status: t.status,
-          dayOffset: t.dayOffset,
-          lastEditedTime: t.lastEditedTime,
-        });
+        if (page.archived || page.in_trash) continue;
+        tasks.push(rowFromPage(page));
       }
-
       cursor = data.has_more ? data.next_cursor : null;
       pages += 1;
     } while (cursor && pages < MAX_PAGES);
 
-    const payload = JSON.stringify({
-      tasks,
-      count: tasks.length,
-      truncated: pages >= MAX_PAGES && cursor,
-    });
+    const payload = JSON.stringify({ tasks, complete: !cursor });
 
-    // Conditional GET. The client polls this every 45s, on every focus and on
-    // every visibilitychange; almost every one of those returns a body it
-    // already has. dayOffset is derived from the server's clock so the hash
-    // rotates at midnight on its own, and lastEditedTime makes any Notion edit
-    // change it.
+    // Conditional GET: the client polls often and nearly always already has
+    // this exact body. lastEdited on every row makes any Notion edit change it.
     const etag = '"' + crypto.createHash('sha1').update(payload).digest('hex') + '"';
     res.setHeader('ETag', etag);
-    // Never shared-cache this: it is a two-way sync endpoint, and a CDN serving
-    // a pre-push body after the client has pushed would make the merge revert
-    // the local edit, which then pushes back. Explicit so no proxy decides.
-    res.setHeader('Cache-Control', 'no-store');
-    if (req.headers['if-none-match'] === etag) {
+    const ifNoneMatch = String(req.headers['if-none-match'] || '').replace(/^W\//, '');
+    if (ifNoneMatch && ifNoneMatch === etag) {
       res.status(304).end();
       return;
     }
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.status(200).send(payload);
   } catch (err) {
-    res.status(err.status || 500).json({
-      error: err.message,
-      notion: err.notion,
-    });
+    sendError(res, err);
   }
 };

@@ -1,35 +1,23 @@
 // GET /api/calendar/google
-// Read-only Google Calendar access, reusing the same Google OAuth token as the
-// Gmail features. Two actions (kept in one function to respect Vercel's Hobby
-// 12-function limit):
+// Read-only Google Calendar access using the Google OAuth refresh token.
+// Two actions, kept in one function:
 //
 //   ?action=list
 //       -> { calendars: [{ id, name, color, primary }] }
 //       Lists the calendars in the connected Google account.
 //
-//   ?action=events&ids=<id1>,<id2>&tz=America/New_York
+//   ?action=events&ids=<id1>,<id2>&tz=America/New_York&from=YYYY-MM-DD&to=YYYY-MM-DD
 //       -> { events: [...app-shaped events...], errors: [...] }
-//       Fetches events for the given calendar ids over the same
-//       [-7d, +30d] window the iCal endpoint uses, mapped to the exact shape
-//       the app's calendar rendering expects (matches api/_lib/ical.js).
-//
-// Requires the Calendar scope on GOOGLE_REFRESH_TOKEN — re-run /api/google/auth
-// after this ships to grant it (see api/google/auth.js).
+//       Fetches events for the given calendar ids over the requested window
+//       (default a week back through 30 days ahead), mapped to the same shape
+//       as api/_lib/ical.js returns.
 
-const { gmailFetch } = require('../_lib/google');
+const { googleFetch } = require('../_lib/google');
+const { guard } = require('../_lib/auth');
+const { parseWindow, DAY } = require('../_lib/window');
 
 const CAL_API = 'https://www.googleapis.com/calendar/v3';
-const BACK_DAYS = 7;
-const FWD_DAYS = 30;
 const MAX_CALENDARS = 25;
-
-function applyCors(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  if (req.method === 'OPTIONS') { res.status(204).end(); return true; }
-  return false;
-}
 
 // Shift a 'YYYY-MM-DD' string by n days (used for all-day end handling).
 function addDaysYmd(ymd, n) {
@@ -70,7 +58,7 @@ function toAppEvent(ev, calendarId) {
 }
 
 async function listCalendars() {
-  const data = await gmailFetch(`${CAL_API}/users/me/calendarList?maxResults=250&minAccessRole=reader`);
+  const data = await googleFetch(`${CAL_API}/users/me/calendarList?maxResults=250&minAccessRole=reader`);
   return (data.items || []).map(c => ({
     id: c.id,
     name: c.summaryOverride || c.summary || c.id,
@@ -79,9 +67,12 @@ async function listCalendars() {
   }));
 }
 
-async function fetchEventsFor(ids, tz) {
-  const timeMin = new Date(Date.now() - BACK_DAYS * 86400000).toISOString();
-  const timeMax = new Date(Date.now() + FWD_DAYS * 86400000).toISOString();
+async function fetchEventsFor(ids, tz, from, to) {
+  // Pad a day either side: the window is in UTC but events come back in the
+  // user's time zone, and the client files them by their local date.
+  const { startMs, endMs } = parseWindow(from, to);
+  const timeMin = new Date(startMs - DAY).toISOString();
+  const timeMax = new Date(endMs + DAY).toISOString();
   const events = [];
   const errors = [];
 
@@ -93,7 +84,7 @@ async function fetchEventsFor(ids, tz) {
       timeMin, timeMax,
       timeZone: tz,
     });
-    const data = await gmailFetch(`${CAL_API}/calendars/${encodeURIComponent(id)}/events?${qs}`);
+    const data = await googleFetch(`${CAL_API}/calendars/${encodeURIComponent(id)}/events?${qs}`);
     return { id, items: data.items || [] };
   }));
 
@@ -119,18 +110,13 @@ async function fetchEventsFor(ids, tz) {
 }
 
 module.exports = async function handler(req, res) {
-  if (applyCors(req, res)) return;
-  if (req.method !== 'GET') {
-    res.status(405).json({ error: 'Method not allowed' });
-    return;
-  }
+  if (!guard(req, res, 'GET')) return;
 
   const action = (req.query && req.query.action) || 'list';
 
   try {
     if (action === 'list') {
       const calendars = await listCalendars();
-      res.setHeader('Cache-Control', 's-maxage=300, stale-while-revalidate=1800');
       res.status(200).json({ calendars });
       return;
     }
@@ -143,8 +129,7 @@ module.exports = async function handler(req, res) {
         res.status(200).json({ events: [], errors: [] });
         return;
       }
-      const out = await fetchEventsFor(ids, tz);
-      res.setHeader('Cache-Control', 's-maxage=300, stale-while-revalidate=900');
+      const out = await fetchEventsFor(ids, tz, req.query.from, req.query.to);
       res.status(200).json(out);
       return;
     }
