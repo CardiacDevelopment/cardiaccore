@@ -1,0 +1,3 @@
+# Keep the deployed site to the app itself.
+tests
+*.md

@@ -1,9 +1,10 @@
 // POST /api/calendar/events
-// Body: { feeds: [{ id, url }, ...] }
+// Body: { feeds: [{ id, url }, ...], tz?, from?, to? }
 //
-// Fetches each iCal feed in parallel, expands recurring events inside a
-// [-7 days, +30 days] window, tags every event with its source `calendarId`,
-// and returns a merged sorted list.
+// Fetches each iCal feed in parallel, expands recurring events inside the
+// requested window (`from`..`to`, YYYY-MM-DD; default a week back through 30
+// days ahead), tags every event with its source `calendarId`, and returns a
+// merged sorted list.
 //
 // This endpoint is URL-param driven (not env-var driven): the client owns the
 // calendar list (stored in localStorage) and sends it on each request. This is
@@ -16,15 +17,8 @@
 // by calendar id.
 
 const { fetchAndExpand } = require('../_lib/ical');
-const { applyCors } = require('../_lib/notion');
-const {
-  getCalChecksConfig, calChecksEnabled, listChecks, setCheck,
-} = require('../_lib/calendar-checks');
-
-// Window: a week back (for in-progress multi-day events) through 30 days
-// forward (the day strip + week-ahead lookahead the UI uses).
-const BACK_DAYS = 7;
-const FWD_DAYS = 30;
+const { guard } = require('../_lib/auth');
+const { parseWindow } = require('../_lib/window');
 
 // Safety cap: a single request won't fan out to more than this many feeds.
 const MAX_FEEDS = 20;
@@ -45,58 +39,17 @@ function normalizeFeedUrl(raw) {
 }
 
 module.exports = async function handler(req, res) {
-  if (applyCors(req, res)) return;
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Method not allowed. POST { feeds: [{id,url}] }.' });
-    return;
-  }
-
-  // Vercel usually parses JSON bodies; fall back to manual parse if needed.
-  let body = req.body || {};
-  if (typeof body === 'string') {
-    try { body = JSON.parse(body); } catch { body = {}; }
-  }
-
-  // Cross-device calendar-event check state is folded into this endpoint (see
-  // api/_lib/calendar-checks.js) to stay within Vercel's 12-function limit.
-  // Requests carry an `action`; the original feed-fetch path has none and is
-  // left untouched below. When the feature isn't configured yet, list returns
-  // an empty set and set is a no-op, so the client degrades to per-device.
-  if (body.action === 'listChecks' || body.action === 'setCheck') {
-    try {
-      if (!calChecksEnabled()) {
-        res.status(200).json({ checks: [], enabled: false });
-        return;
-      }
-      const cfg = getCalChecksConfig();
-      if (body.action === 'listChecks') {
-        const checks = await listChecks(cfg);
-        res.status(200).json({ checks, enabled: true });
-        return;
-      }
-      const result = await setCheck(cfg, {
-        key: body.key,
-        title: body.title,
-        checked: !!body.checked,
-      });
-      res.status(200).json({ ok: true, enabled: true, ...result });
-      return;
-    } catch (err) {
-      res.status(err.status || 500).json({ error: err.message, notion: err.notion });
-      return;
-    }
-  }
+  const body = guard(req, res, 'POST');
+  if (!body) return;
 
   const rawFeeds = Array.isArray(body.feeds) ? body.feeds : [];
   // Client sends its IANA timezone so UTC event times convert to the user's
   // wall clock. Falls back to the parser's DEFAULT_TZ if absent/invalid.
   const tz = (body.tz && typeof body.tz === 'string') ? body.tz : undefined;
 
-  const now = new Date();
-  // Anchor the window on UTC midnight so it's stable across requests within a day.
-  const todayMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  const windowStart = todayMs - BACK_DAYS * 86400000;
-  const windowEnd   = todayMs + FWD_DAYS * 86400000;
+  // The parser compares local wall-clock times as if they were UTC, so the
+  // window is the requested dates at UTC midnight.
+  const { startMs: windowStart, endMs: windowEnd } = parseWindow(body.from, body.to);
 
   // Validate + normalize each feed. Bad URLs become immediate per-feed errors
   // rather than silent drops, so the user can see why a calendar isn't showing.

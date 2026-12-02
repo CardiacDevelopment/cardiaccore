@@ -1,40 +1,32 @@
-const { getConfig, notionFetch, applyCors } = require('../_lib/notion');
+// POST /api/notion/archive-task
+// Body: { notionId }
+//
+// Archives (soft-deletes) a task. Archiving is reversible from Notion's UI.
+// A page that is already gone counts as success, so a stale id never blocks
+// a delete in the app.
 
-// Archives (soft-deletes) a Notion page by id.
-// Notion does not expose a hard-delete endpoint via the public API; archiving
-// is the official way to remove a task and is reversible from Notion's UI.
+const { guard } = require('../_lib/auth');
+const { getConfig, notionFetch, isNotionId, sendError, httpError } = require('../_lib/notion');
+
 module.exports = async function handler(req, res) {
-  if (applyCors(req, res)) return;
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Method not allowed' });
-    return;
-  }
+  const body = guard(req, res, 'POST');
+  if (!body) return;
 
   try {
+    const { notionId } = body;
+    if (!isNotionId(notionId)) throw httpError(400, 'notionId is not a valid id', 'bad_request');
+
     const { token } = getConfig();
-
-    let body = req.body || {};
-    if (typeof body === 'string') {
-      try { body = JSON.parse(body); } catch { body = {}; }
-    }
-
-    const notionId = body.notionId;
-    if (!notionId || !String(notionId).trim()) {
-      res.status(400).json({ error: 'notionId is required' });
+    try {
+      await notionFetch(`/pages/${notionId}`, { token, method: 'PATCH', body: { archived: true } });
+    } catch (err) {
+      const gone = err.status === 404 || (err.status === 400 && /archived/i.test(err.message));
+      if (!gone) throw err;
+      res.status(200).json({ archived: true, gone: true });
       return;
     }
-
-    const page = await notionFetch(`/pages/${notionId}`, {
-      token,
-      method: 'PATCH',
-      body: { archived: true },
-    });
-
-    res.status(200).json({ archived: true, id: page.id });
+    res.status(200).json({ archived: true });
   } catch (err) {
-    res.status(err.status || 500).json({
-      error: err.message,
-      notion: err.notion,
-    });
+    sendError(res, err);
   }
 };
