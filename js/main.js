@@ -4,13 +4,14 @@ import {
   MOCK, state, storage, loadState, getTask, subscribe, changed, setOrder, dropFromOrder, pruneOrder,
   tasksForDay, isOpen, shownDay,
 } from './store.js';
-import { today, addDays, isYmd } from './dates.js';
+import { today, addDays, diffDays, isYmd } from './dates.js';
 import { hasKey, setAppKey, whenLocked } from './api.js';
 import { loadSync, startSync, onStatus, syncStatus, syncNow, unlock } from './sync.js';
 import { addTask, editText, removeTask, toggleDone, moveToDay, setStatus, LIST_STATUSES } from './tasks.js';
 import { loadCalendars, ensureEvents, calendarSettingsHtml, handleCalendarAction, addFeed } from './calendar.js';
 import { prefs, setPref, applyPrefs, prefsHtml, handlePrefClick, handlePrefInput } from './prefs.js';
-import { renderDays, renderDrawer, statusText, invalidate } from './render.js';
+import { renderDays, renderDrawer, statusText, invalidate, setVisible } from './render.js';
+import { createStrip } from './strip.js';
 import { initDnd, isDragging } from './dnd.js';
 import { searchHtml } from './search.js';
 import { celebrate } from './celebrate.js';
@@ -20,7 +21,11 @@ import { escapeHtml } from './html.js';
 
 const $ = id => document.getElementById(id);
 const els = {
+  top: document.querySelector('.top'),
+  foot: document.querySelector('.foot'),
+  dayViewport: $('dayViewport'),
   dayGrid: $('dayGrid'),
+  drawerBar: document.querySelector('.drawer-bar'),
   drawer: $('drawer'),
   drawerGrid: $('drawerGrid'),
   drawerCount: $('drawerCount'),
@@ -56,6 +61,9 @@ let lastError = '';
 
 const anchorStart = () => (prefs.startOn === 'yesterday' ? addDays(todayStr, -1) : todayStr);
 const colCount = () => (window.innerWidth < 760 ? 1 : prefs.cols);
+// Days drawn off screen on each side, so a slide or swipe has something to show.
+const bufferFor = n => Math.max(n, 3);
+let strip = null;
 const isTyping = el => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
 
 function findTaskEl(id) {
@@ -74,12 +82,21 @@ function render() {
   if (view.anchored) view.start = anchorStart();
 
   const n = colCount();
+  if (n !== lastCols) strip.cancel();
   lastCols = n;
+  const buffer = bufferFor(n);
   const root = document.documentElement;
   root.style.setProperty('--cols', n);
   root.style.setProperty('--dcols', n === 1 ? 1 : Math.max(3, n));
+  // With the lists collapsed the days fill the window between header and footer.
+  document.body.classList.toggle('lists-collapsed', !prefs.drawerOpen);
+  root.style.setProperty('--chrome-h', `${els.top.offsetHeight + els.drawerBar.offsetHeight + els.foot.offsetHeight}px`);
 
-  renderDays(els.dayGrid, { start: view.start, cols: n, todayStr, showCompleted: prefs.showCompleted });
+  renderDays(els.dayGrid, {
+    start: view.start, cols: n, buffer, todayStr, showCompleted: prefs.showCompleted,
+    visible: strip.isMoving() ? strip.visibleRange() : null,
+  });
+  strip.reset();
   els.drawerCount.textContent = renderDrawer(els.drawerGrid, todayStr);
   els.drawer.classList.toggle('collapsed', !prefs.drawerOpen);
   els.drawer.querySelectorAll('[data-action="toggle-drawer"]')
@@ -95,7 +112,7 @@ function render() {
   renderStatus();
   if (openPanel === 'search') renderSearch();
   if (openPanel === 'prefs') renderPrefs();
-  if (hasKey()) ensureEvents(view.start, addDays(view.start, n - 1));
+  if (hasKey()) ensureEvents(addDays(view.start, -buffer), addDays(view.start, n - 1 + buffer));
 
   if (flashId) {
     const el = findTaskEl(flashId);
@@ -163,14 +180,30 @@ function renderSearch() {
 
 // ── Navigation ───────────────────────────────────────────────
 
+// Show `day` as the first column: slide there if it is close, else jump.
 function showFrom(day) {
+  const heading = addDays(view.start, strip.pendingDays());
+  const diff = diffDays(heading, day);
+  if (diff && Math.abs(strip.pendingDays() + diff) <= bufferFor(lastCols)) {
+    strip.slideBy(diff);
+    return;
+  }
+  strip.cancel();
   view.start = day;
   view.anchored = day === anchorStart();
   changed();
 }
 
-const go = n => showFrom(addDays(view.start, n));
+const go = n => showFrom(addDays(addDays(view.start, strip.pendingDays()), n));
+const goPage = dir => go(dir * lastCols);
 const goToday = () => showFrom(anchorStart());
+
+// The strip has finished moving `days`: make that the new start.
+function commitSlide(days) {
+  view.start = addDays(view.start, days);
+  view.anchored = view.start === anchorStart();
+  render();
+}
 
 function openDatePicker() {
   const input = els.jumpInput;
@@ -366,6 +399,8 @@ function onClick(e) {
   if (pref && pref.tagName === 'BUTTON') return handlePrefClick(pref);
   const cal = target.closest('button[data-cal]');
   if (cal) return handleCalendarAction(cal.dataset.cal, cal.dataset.id || '');
+  const page = target.closest('[data-page]');
+  if (page) return goPage(Number(page.dataset.page));
   const nav = target.closest('[data-nav]');
   if (nav) return go(Number(nav.dataset.nav));
   const action = target.closest('[data-action]');
@@ -418,8 +453,8 @@ function onKey(e) {
   if (isTyping(t) || !plain || document.querySelector('dialog[open]')) return undefined;
 
   switch (e.key) {
-    case 'ArrowLeft': e.preventDefault(); return go(e.shiftKey ? -7 : -1);
-    case 'ArrowRight': e.preventDefault(); return go(e.shiftKey ? 7 : 1);
+    case 'ArrowLeft': e.preventDefault(); return e.shiftKey ? goPage(-1) : go(-1);
+    case 'ArrowRight': e.preventDefault(); return e.shiftKey ? goPage(1) : go(1);
     case 't': case 'T': return goToday();
     case '/':
       e.preventDefault();
@@ -463,7 +498,7 @@ function wire() {
     els.unlockInput.value = '';
     els.unlock.close();
     unlock();
-    ensureEvents(view.start, addDays(view.start, colCount() - 1), { force: true });
+    ensureEvents(addDays(view.start, -bufferFor(lastCols)), addDays(view.start, lastCols - 1 + bufferFor(lastCols)), { force: true });
     changed();
   });
   whenLocked(() => openUnlock(hasKey() ? 'That key was not accepted. Check APP_KEY in Vercel.' : ''));
@@ -507,6 +542,15 @@ function boot() {
   loadCalendars();
   pruneOrder(todayStr);
   view.start = anchorStart();
+  lastCols = colCount();
+  strip = createStrip({
+    viewport: els.dayViewport,
+    strip: els.dayGrid,
+    cols: () => lastCols,
+    buffer: () => bufferFor(lastCols),
+    onCommit: commitSlide,
+    onMove: range => setVisible(els.dayGrid, range),
+  });
   subscribe(render);
   initDnd({ onDrop: handleDrop, onEnd: () => { if (pendingRender) changed(); } });
   wire();

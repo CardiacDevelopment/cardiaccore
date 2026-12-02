@@ -16,9 +16,15 @@ Dock) or Chrome (Install).
 - **Complete:** click a to-do. Click again to reopen it.
 - **Edit:** double-click. Clear the text to delete it, or use × on hover.
 - **Move:** drag between days, between lists, or from a list onto a day.
+- **Browse days:** ‹ › slide one day and « » slide one screenful. A sideways
+  two-finger swipe (or Shift + scroll wheel) glides through the days and
+  settles on a whole day.
+- **Scroll:** the whole page scrolls. Days share the height of the busiest
+  one shown, and the lists sit below them. The chevron collapses the lists so
+  the days fill the window.
 - **Search:** the magnifier, or `/`. With nothing typed it lists to-dos that
   have no date and are not in a list.
-- **Keys:** ← → move a day, Shift ← → a week, `T` today. On a focused to-do,
+- **Keys:** ← → move a day, Shift ← → a screenful, `T` today. On a focused to-do,
   Space completes, Enter edits, Delete removes.
 
 Preferences (bottom left) cover accent colour, 1/3/5/7 days, text size,
@@ -116,6 +122,7 @@ js/mock.js       demo-mode fake server
 js/calendar.js   calendar events and settings
 js/render.js     day columns and lists
 js/dnd.js        drag and drop
+js/strip.js      sliding and swiping the row of days
 js/prefs.js      preferences
 js/search.js     search panel
 js/dates.js      local-time date helpers
