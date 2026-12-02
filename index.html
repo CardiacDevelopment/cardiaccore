@@ -38,10 +38,10 @@
       </div>
       <button type="button" class="brand" data-action="today" title="Back to today (T)">Cardiac</button>
       <nav class="top-right" aria-label="Move through days">
-        <button type="button" class="icon-btn" data-nav="-7" aria-label="Back a week" title="Back a week (Shift ←)"><span data-icon="chevronsLeft"></span></button>
+        <button type="button" class="icon-btn" data-page="-1" aria-label="Earlier days" title="Earlier days (Shift ←)"><span data-icon="chevronsLeft"></span></button>
         <button type="button" class="icon-btn" data-nav="-1" aria-label="Back a day" title="Back a day (←)"><span data-icon="chevronLeft"></span></button>
         <button type="button" class="icon-btn" data-nav="1" aria-label="Forward a day" title="Forward a day (→)"><span data-icon="chevronRight"></span></button>
-        <button type="button" class="icon-btn" data-nav="7" aria-label="Forward a week" title="Forward a week (Shift →)"><span data-icon="chevronsRight"></span></button>
+        <button type="button" class="icon-btn" data-page="1" aria-label="Later days" title="Later days (Shift →)"><span data-icon="chevronsRight"></span></button>
         <span class="jump">
           <button type="button" class="icon-btn" data-action="jump" aria-label="Jump to a date" title="Jump to a date"><span data-icon="calendar"></span></button>
           <input type="date" id="jumpInput" tabindex="-1" aria-hidden="true">
@@ -52,12 +52,14 @@
     <main class="days">
       <div class="edge edge-left">
         <button type="button" data-nav="-1" aria-label="Back a day"><span data-icon="chevronLeft"></span></button>
-        <button type="button" data-nav="-7" aria-label="Back a week"><span data-icon="chevronsLeft"></span></button>
+        <button type="button" data-page="-1" aria-label="Earlier days"><span data-icon="chevronsLeft"></span></button>
       </div>
-      <div class="day-grid" id="dayGrid"></div>
+      <div class="day-viewport" id="dayViewport">
+        <div class="day-grid" id="dayGrid"></div>
+      </div>
       <div class="edge edge-right">
         <button type="button" data-nav="1" aria-label="Forward a day"><span data-icon="chevronRight"></span></button>
-        <button type="button" data-nav="7" aria-label="Forward a week"><span data-icon="chevronsRight"></span></button>
+        <button type="button" data-page="1" aria-label="Later days"><span data-icon="chevronsRight"></span></button>
       </div>
     </main>
 
@@ -135,9 +137,10 @@
       <dt>Complete</dt><dd>Click a to-do. Click again to bring it back.</dd>
       <dt>Edit</dt><dd>Double-click. Clear the text to delete, or use × on hover.</dd>
       <dt>Move</dt><dd>Drag between days, between lists, or from a list onto a day.</dd>
+      <dt>Days</dt><dd>‹ › move a day and « » move a screenful. Swipe sideways with two fingers (or Shift + scroll wheel) to glide through days.</dd>
       <dt>Lists</dt><dd>In progress, Up Next and Waiting on are the Status field in Notion.</dd>
       <dt>Unscheduled</dt><dd>Open Search with nothing typed to see to-dos with no date and no list.</dd>
-      <dt>Keys</dt><dd>← → a day, Shift ← → a week, T today, / search. On a focused to-do: Space completes, Enter edits, Delete removes.</dd>
+      <dt>Keys</dt><dd>← → a day, Shift ← → a screenful, T today, / search. On a focused to-do: Space completes, Enter edits, Delete removes.</dd>
     </dl>
     <div class="dialog-actions"><button type="button" class="pref-btn" data-action="close-help">Close</button></div>
   </dialog>

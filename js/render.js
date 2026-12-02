@@ -82,16 +82,31 @@ function fillColumn(col, day, todayStr, showCompleted) {
   return true;
 }
 
+// Draws `cols` visible days plus `buffer` days either side, so the row can
+// slide without waiting for a redraw. `start` is the first visible day.
 // Returns false if a list was left alone because it is being edited.
-export function renderDays(grid, { start, cols, todayStr, showCompleted }) {
-  if (grid.childElementCount !== cols) {
-    grid.replaceChildren(...Array.from({ length: cols }, makeColumn));
+export function renderDays(grid, { start, cols, buffer, todayStr, showCompleted, visible }) {
+  const slots = cols + buffer * 2;
+  if (grid.childElementCount !== slots) {
+    grid.replaceChildren(...Array.from({ length: slots }, makeColumn));
   }
   let complete = true;
   [...grid.children].forEach((col, i) => {
-    if (!fillColumn(col, addDays(start, i), todayStr, showCompleted)) complete = false;
+    if (!fillColumn(col, addDays(start, i - buffer), todayStr, showCompleted)) complete = false;
   });
+  setVisible(grid, visible || { from: buffer, to: buffer + cols - 1 });
   return complete;
+}
+
+// Columns off screen take no height and can't be tabbed into, so the row is
+// as tall as the busiest day you can see.
+export function setVisible(grid, { from, to }) {
+  [...grid.children].forEach((col, i) => {
+    const off = i < from || i > to;
+    if (col.classList.contains('off') === off) return;
+    col.classList.toggle('off', off);
+    col.inert = off;
+  });
 }
 
 function makeListColumn(status) {
