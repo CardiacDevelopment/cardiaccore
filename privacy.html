@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cardiac privacy</title>
+  <meta name="color-scheme" content="light dark">
+  <style>
+    :root { --bg: #ffffff; --text: #1d1d1f; --muted: #6e6e73; --accent: #E0301E; color-scheme: light dark; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #161618; --text: #ececee; --muted: #9a9aa0; } }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 'Avenir Next', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; }
+    main { max-width: 680px; margin: 0 auto; padding: 48px 20px 64px; }
+    h1 { margin: 0 0 6px; font: 700 32px/1.1 'Avenir Next Condensed', 'Arial Narrow', sans-serif; text-transform: uppercase; color: var(--accent); }
+    h2 { margin: 32px 0 8px; font-size: 18px; }
+    p, li { color: var(--text); }
+    .muted { color: var(--muted); font-size: 14px; }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Cardiac</h1>
+    <p class="muted">Privacy policy · Last updated December 8, 2026</p>
+
+    <p>Cardiac is a personal week planner used by its owner. It is not offered to the public, and it has no accounts or sign-ups.</p>
+
+    <h2>Google Calendar</h2>
+    <p>If calendar display is set up, Cardiac asks Google for read-only access to Google Calendar
+      (<code>calendar.readonly</code>). It uses that access for one thing: showing your calendar events at the top of each day
+      in the planner.</p>
+    <ul>
+      <li>It never creates, changes or deletes calendar events.</li>
+      <li>Events are fetched when the planner needs them and passed straight to your browser. They are not stored on any server.</li>
+      <li>The only thing saved is which calendars you chose to show and their colours, kept in your browser on your device.</li>
+      <li>Google data is not sold, not shared with anyone, not used for advertising, and not used to train AI models.</li>
+    </ul>
+    <p>Cardiac's use of information received from Google APIs adheres to the
+      <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>,
+      including the Limited Use requirements.</p>
+
+    <h2>To-dos</h2>
+    <p>To-dos are stored in the owner's own Notion workspace and cached in the browser on the owner's devices so the planner works offline.</p>
+
+    <h2>Removing access</h2>
+    <p>You can withdraw Cardiac's access to your Google account at any time at
+      <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
+
+    <h2>Contact</h2>
+    <p>Questions can be sent to the support email shown on Google's sign-in screen for Cardiac.</p>
+  </main>
+</body>
+</html>
