@@ -13,7 +13,8 @@ const REFRESH_MS = 5 * 60000;
 const cal = {
   feeds: [],              // iCal: { id, name, url, color, enabled }
   gcals: [],              // Google: { id, name, color, enabled }
-  gcalsKnown: false,      // true once the Google list has been saved
+  gcalsKnown: false,      // true once a non-empty Google list has been saved
+  listTried: false,       // tried to load the Google list this session
   ical: [],
   google: [],
   range: null,            // { from, to, at } that was fetched
@@ -42,7 +43,9 @@ export function loadCalendars() {
   const feeds = storage.get('calendars', null) ?? legacy('cardiacCalendars');
   cal.feeds = Array.isArray(feeds) ? feeds.filter(f => f && f.id && f.url) : [];
   const g = storage.get('gcals', null) ?? legacy('cardiacGoogleCalendars');
-  cal.gcalsKnown = Array.isArray(g);
+  // An empty saved list means it never loaded (for example while the Google
+  // token was broken), so treat it as unknown and try again.
+  cal.gcalsKnown = Array.isArray(g) && g.length > 0;
   cal.gcals = Array.isArray(g) ? g.filter(c => c && c.id).map(({ id, name, color, enabled }) => ({ id, name, color, enabled: !!enabled })) : [];
 }
 
@@ -68,7 +71,7 @@ export async function ensureEvents(from, to, { force = false } = {}) {
   const end = addDays(from, Math.max(diffDays(from, to) + 14, 42));
   cal.range = { from: start, to: end, at: Date.now() };
 
-  if (!cal.gcalsKnown) await loadGoogleList({ firstRun: true });
+  if (!cal.gcalsKnown && !cal.listTried) await loadGoogleList({ firstRun: true });
   await Promise.all([fetchIcal(start, end), fetchGoogle(start, end)]);
   changed();
 }
@@ -117,22 +120,28 @@ function friendlyGoogleError(message) {
 // calendar is switched on.
 export async function loadGoogleList({ firstRun = false } = {}) {
   cal.listState = 'loading';
+  cal.listTried = true;
   changed();
   try {
     const { data } = await call('GET', '/api/calendar/google?action=list');
     const prev = Object.fromEntries(cal.gcals.map(c => [c.id, c]));
-    cal.gcals = (data?.calendars || []).map(c => ({
+    // With no earlier choices to keep, start with just the primary calendar on.
+    const fresh = !cal.gcals.length;
+    const list = (data?.calendars || []).map(c => ({
       id: c.id,
       name: c.name,
       color: validColor(prev[c.id]?.color || c.color),
-      enabled: prev[c.id] ? prev[c.id].enabled : (firstRun || !cal.gcalsKnown) && !!c.primary,
+      enabled: prev[c.id] ? prev[c.id].enabled : fresh && !!c.primary,
     }));
-    saveGcals();
+    cal.gcals = list;
+    // Only remember a list that actually loaded, so a failure is retried.
+    if (list.length) saveGcals();
     cal.listState = '';
   } catch (err) {
-    // Not set up on the server is a normal state, not an error to shout about.
+    // On first load, not being set up is a normal state, not an error to show.
     cal.listState = firstRun ? '' : friendlyGoogleError(err.message);
-    if (firstRun && err.status !== 401 && err.status !== 0) saveGcals();
+    // Locked or offline: try again once the app can reach the server.
+    if (err.status === 401 || err.status === 0) cal.listTried = false;
   }
   changed();
 }
@@ -242,3 +251,10 @@ function refetch() {
   changed();
   if (cal.view) ensureEvents(cal.view.from, cal.view.to, { force: true });
 }
+
+// For tests.
+export const _calTest = {
+  reset() {
+    Object.assign(cal, { feeds: [], gcals: [], gcalsKnown: false, listTried: false, ical: [], google: [], range: null, view: null, feedErrors: {}, googleError: '', listState: '' });
+  },
+};
